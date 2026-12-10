@@ -1,0 +1,21 @@
+[Unit]
+Description=Pogoda — сводка погоды
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=pogoda
+Group=pogoda
+WorkingDirectory=/opt/pogoda
+EnvironmentFile=-/etc/pogoda/environment
+ExecStart=/opt/pogoda/pogoda -config /etc/pogoda/config.yaml
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

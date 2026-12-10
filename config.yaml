@@ -1,0 +1,31 @@
+# Строка через запятую или список YAML. До косой черты — страна либо код ISO.
+# cities: "Украина/Киев, PL/Варшава, DE/Берлин"
+cities: "Украина/Одесса"
+
+# Оставьте пустым для однократного запуска.
+# schedule: ""
+# каждые 2 часа с 9 до 23: "0 9-23/2 * * *"
+schedule: "0 9-23/2"
+timezone: Europe/Kyiv
+run_on_start: true
+
+# Допустимые значения: console, email, both.
+output: console
+
+weather:
+  timeout: 12s
+  temperature_tolerance_c: 3
+  wind_tolerance_kmh: 15
+  # Для сверки с MET Norway задайте POGODA_MET_CONTACT с контактным email
+  # или укажите здесь действительный контакт автора приложения.
+  met_contact: ""
+
+smtp:
+  host: ""
+  port: 587
+  # starttls (обычно 587) или tls (обычно 465).
+  security: starttls
+  from: ""
+  to: []
+  username: ""
+  password_env: POGODA_SMTP_PASSWORD
