@@ -1,3 +1,4 @@
+// Тесты пакета weather на локальном HTTP-сервере вместо реальных API.
 package weather
 
 import (

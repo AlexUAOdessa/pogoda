@@ -1,3 +1,7 @@
 /build/
 .env
 config.local.yaml
+
+# Пароли и контакты для запуска
+smtp.env
+*.env

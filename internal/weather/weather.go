@@ -1,4 +1,6 @@
 // Пакет weather получает почасовые прогнозы и сопоставляет их по времени UTC.
+// Основной источник — Open-Meteo (модель NOAA GFS), второй — MET Norway;
+// поиск городов выполняет геокодер Open-Meteo.
 package weather
 
 import (
@@ -14,9 +16,11 @@ import (
 	"time"
 )
 
+// Названия источников для текста сводки.
 const Primary = "Open-Meteo (NOAA GFS)"
 const Secondary = "MET Norway"
 
+// City — найденный геокодером город: название, страна, часовой пояс и координаты.
 type City struct {
 	Name    string
 	Country string
@@ -26,6 +30,7 @@ type City struct {
 	Lon     float64 `json:"longitude"`
 }
 
+// Point — прогноз на один час. Code — код погоды Open-Meteo, Symbol — символ MET Norway.
 type Point struct {
 	Temperature float64
 	Wind        float64
@@ -33,8 +38,10 @@ type Point struct {
 	Symbol      string
 }
 
+// Series — почасовой прогноз: ключ — время в секундах Unix (UTC).
 type Series map[int64]Point
 
+// cacheEntry — сохранённый ответ MET Norway со сроком годности и меткой Last-Modified.
 type cacheEntry struct {
 	body     []byte
 	expires  time.Time
@@ -50,6 +57,8 @@ type Client struct {
 	geoURL, forecastURL, metURL string
 }
 
+// New создаёт клиент с тайм-аутом HTTP-запросов и контактом для MET Norway
+// (пустой контакт отключает сверку).
 func New(timeout time.Duration, contact string) *Client {
 	return &Client{
 		http: &http.Client{Timeout: timeout}, contact: contact,
@@ -60,6 +69,8 @@ func New(timeout time.Duration, contact string) *Client {
 	}
 }
 
+// get выполняет GET-запрос и разбирает JSON-ответ в out. Для MET Norway (met=true)
+// добавляет контакт в User-Agent, кэширует ответ до Expires и использует If-Modified-Since.
 func (c *Client) get(ctx context.Context, endpoint string, q url.Values, met bool, out any) error {
 	target := endpoint + "?" + q.Encode()
 	cached := c.cache[target]
@@ -78,12 +89,14 @@ func (c *Client) get(ctx context.Context, endpoint string, q url.Values, met boo
 		}
 	}
 	req.Header.Set("User-Agent", agent)
+	// Отправляем запрос.
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	expires, _ := http.ParseTime(resp.Header.Get("Expires"))
+	// 304 Not Modified — данные не изменились, используем кэш и продлеваем срок.
 	if resp.StatusCode == http.StatusNotModified && len(cached.body) > 0 {
 		cached.expires = expires
 		c.cache[target] = cached
@@ -93,6 +106,7 @@ func (c *Client) get(ctx context.Context, endpoint string, q url.Values, met boo
 		return fmt.Errorf("%s: HTTP %d", req.URL.Host, resp.StatusCode)
 	}
 	const limit = 4 << 20
+	// Читаем не больше 4 МиБ, чтобы не переполнить память при некорректном ответе.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return err
@@ -109,6 +123,8 @@ func (c *Client) get(ctx context.Context, endpoint string, q url.Values, met boo
 	return nil
 }
 
+// Resolve находит город по строке «город» или «страна/город». Страна задаётся
+// кодом ISO из двух букв или названием. Результат кэшируется на время работы процесса.
 func (c *Client) Resolve(ctx context.Context, query string) (City, error) {
 	if city, ok := c.cities[query]; ok {
 		return city, nil
@@ -127,6 +143,7 @@ func (c *Client) Resolve(ctx context.Context, query string) (City, error) {
 		}
 	}
 	var reply struct{ Results []City }
+	// Запрос к геокодеру.
 	if err := c.get(ctx, c.geoURL, q, false, &reply); err != nil {
 		return City{}, err
 	}
@@ -143,10 +160,12 @@ func (c *Client) Resolve(ctx context.Context, query string) (City, error) {
 	return City{}, fmt.Errorf("город %q не найден. Уточните написание или задайте код страны", query)
 }
 
+// coords усекает координаты до четырёх знаков (требование MET Norway, заодно улучшает кэширование).
 func coords(city City) (string, string) {
 	return fmt.Sprintf("%.4f", math.Trunc(city.Lat*1e4)/1e4), fmt.Sprintf("%.4f", math.Trunc(city.Lon*1e4)/1e4)
 }
 
+// Forecast возвращает почасовой прогноз Open-Meteo (NOAA GFS) на 3 дня для города.
 func (c *Client) Forecast(ctx context.Context, city City) (Series, error) {
 	lat, lon := coords(city)
 	q := url.Values{"latitude": {lat}, "longitude": {lon}, "timeformat": {"unixtime"},
@@ -160,6 +179,7 @@ func (c *Client) Forecast(ctx context.Context, city City) (Series, error) {
 			Code []*int     `json:"weather_code"`
 		}
 	}
+	// Запрос прогноза Open-Meteo.
 	if err := c.get(ctx, c.forecastURL, q, false, &reply); err != nil {
 		return nil, err
 	}
@@ -184,8 +204,10 @@ func (c *Client) Forecast(ctx context.Context, city City) (Series, error) {
 	return series, nil
 }
 
+// HasSecondary сообщает, включена ли сверка с MET Norway (задан ли контакт).
 func (c *Client) HasSecondary() bool { return c.contact != "" }
 
+// CompareSource возвращает прогноз MET Norway для сверки; скорость ветра переводится из м/с в км/ч.
 func (c *Client) CompareSource(ctx context.Context, city City) (Series, error) {
 	if !c.HasSecondary() {
 		return nil, errors.New("контакт MET Norway не задан")
@@ -211,6 +233,7 @@ func (c *Client) CompareSource(ctx context.Context, city City) (Series, error) {
 			}
 		}
 	}
+	// Запрос прогноза MET Norway (с кэшем).
 	if err := c.get(ctx, c.metURL, url.Values{"lat": {lat}, "lon": {lon}}, true, &reply); err != nil {
 		return nil, err
 	}
@@ -228,10 +251,13 @@ func (c *Client) CompareSource(ctx context.Context, city City) (Series, error) {
 	return series, nil
 }
 
+// valid отбрасывает физически невозможные значения температуры (°C) и ветра (км/ч).
 func valid(temp, wind float64) bool {
 	return temp >= -100 && temp <= 70 && wind >= 0 && wind <= 500
 }
 
+// Condition возвращает описание погоды на русском: по коду Open-Meteo (WMO),
+// а если кода нет — по символу MET Norway.
 func Condition(p Point) string {
 	if p.Code == nil {
 		s := p.Symbol
